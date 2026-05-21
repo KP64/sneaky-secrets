@@ -15,11 +15,9 @@ use std::io::{self, Read as _};
 
 /// Code page 437 (CCSID 437) <https://en.wikipedia.org/wiki/Code_page_437>.
 const ENCRYPTION_CHARACTERS: &[char] = &[
-    // TODO: Make use of https://github.com/rust-lang/rust/issues/110998
-    // for special characters once stabilized
-
+    // TODO: Check if Null-character messes up the output
     // 0x0
-    ' ', '\u{263a}', '\u{263b}', '\u{2665}', '\u{2666}', '\u{2663}', '\u{2660}', '\u{2022}',
+    '\u{0000}', '\u{263a}', '\u{263b}', '\u{2665}', '\u{2666}', '\u{2663}', '\u{2660}', '\u{2022}',
     '\u{25d8}', '\u{25cb}', '\u{25d9}', '\u{2642}', '\u{2640}', '\u{266a}', '\u{266b}', '\u{263c}',
     // 1x16
     '\u{25ba}', '\u{25c4}', '\u{2195}', '\u{203c}', '\u{00b6}', '\u{00a7}', '\u{25ac}', '\u{21a8}',
