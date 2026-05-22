@@ -1,43 +1,45 @@
 //! CLI tool that tries to emulate the data decryption effect in the 1992 movie Sneakers.
 
-// TODO: Performance optimization (for CPU)
-
 #![expect(
     clippy::missing_errors_doc,
     reason = "Errors would be mainly due to external factors"
 )]
 #![expect(clippy::std_instead_of_alloc, reason = "Arc False Positive")]
 
+// TODO: Configurable Parameters
+
+/// Definitions for each character.
+mod cell;
+
+use crate::cell::Cell;
 use core::{
     error, mem,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 use crossterm::{
-    cursor::{MoveToColumn, MoveToPreviousLine},
+    cursor::MoveToPreviousLine,
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
-    style::{Color, Print, ResetColor, SetForegroundColor},
     terminal,
 };
-use rand::{
-    RngExt as _,
-    rngs::ThreadRng,
-    seq::{IndexedRandom as _, IteratorRandom as _},
-};
+use rand::{Rng, RngExt as _, seq::IteratorRandom as _};
 use std::{
     io::{self, IsTerminal as _, Read as _},
     sync::Arc,
-    thread,
+    thread::{self, JoinHandle},
 };
 
 /// The first n decryption iterations to not actually decrypt anything.
-const DECRYPTION_SKIPPING_ITERATIONS: usize = 1000;
+const DECRYPTION_SKIPPING_ITERATIONS: usize = 100;
 
 /// The probability with which the chosen Cell is decrypted.
-const DECRYPTION_PROBABILITY: f64 = 0.3;
+const DECRYPTION_PROBABILITY: f64 = 0.5;
 
 /// The delay between printing each character in the on the fist encryption render.
 const FIRST_RENDER_DELAY: Duration = Duration::from_millis(5);
+
+/// The delay between each decryption cycle.
+const RENDER_DELAY: Duration = Duration::from_millis(33);
 
 /// Code page 437 (CCSID 437) <https://en.wikipedia.org/wiki/Code_page_437>.
 const ENCRYPTION_CHARACTERS: &[char] = &[
@@ -88,61 +90,75 @@ const ENCRYPTION_CHARACTERS: &[char] = &[
 /// Default input reading Timeout.
 const INPUT_TIMEOUT: Duration = Duration::from_millis(100);
 
-/// The State of a character.
-struct Cell {
-    /// The character to be represented.
-    content: char,
-
-    /// Encryption state of the character.
-    encrypted: bool,
+/// Spawns a thread to handle exit calls.
+fn spawn_event_handler(token: &Arc<AtomicBool>) -> JoinHandle<()> {
+    let is_running = Arc::clone(token);
+    thread::spawn(move || {
+        while is_running.load(Ordering::Acquire)
+            && is_quitting_char_read(INPUT_TIMEOUT).is_ok_and(|should_quit| !should_quit)
+        {}
+        is_running.store(false, Ordering::Release);
+    })
 }
 
-impl Cell {
-    /// First encryption of the Cell.
-    fn encrypt(&mut self, rand: &mut ThreadRng) {
-        if !matches!(self.content, '\n' | ' ')
-            && let Some(enc) = ENCRYPTION_CHARACTERS.choose(rand)
-        {
-            self.content = *enc;
-            self.encrypted = true;
-        }
-    }
+/// Encrypts every passed in [Cell].
+fn encrypt_text<I, R>(text: I, rng: &mut R) -> Vec<Cell>
+where
+    I: Iterator<Item = Cell>,
+    R: Rng,
+{
+    text.map(|mut cell| {
+        cell.encrypt(rng);
+        cell
+    })
+    .collect()
+}
 
-    /// Prints the Cell correctly depending on its state.
-    fn print<W>(&self, writer: &mut W) -> io::Result<()>
-    where
-        W: io::Write,
-    {
-        let color = if self.encrypted {
-            Color::White
-        } else {
-            Color::Rgb {
-                r: 59,
-                g: 153,
-                b: 255,
-            }
-        };
+/// Reads the raw input.
+fn read_input() -> io::Result<String> {
+    let mut buf = String::new();
+    let _bytes_read = io::stdin().lock().read_to_string(&mut buf)?;
+    Ok(buf)
+}
 
-        if self.content == '\n' {
-            crossterm::execute!(writer, Print(self.content), MoveToColumn(0))
-        } else {
-            crossterm::execute!(
-                writer,
-                SetForegroundColor(color),
-                Print(self.content),
-                ResetColor
-            )
-        }
-    }
+/// Converts each character to a [Cell] and handles newlines correctly.
+fn sanitize_input(input: &str) -> impl Iterator<Item = Cell> + Clone {
+    input.chars().filter(|ch| *ch != '\r').map(Cell::new)
+}
 
-    /// Updates the Cell's content if it is encrypted.
-    fn update(&mut self, rand: &mut ThreadRng) {
-        if self.encrypted
-            && let Some(enc) = ENCRYPTION_CHARACTERS.choose(rand)
-        {
-            self.content = *enc;
-        }
-    }
+/// The main Logic for this CLI tool.
+fn run<R, W>(
+    writer: &mut W,
+    input: &str,
+    rng: &mut R,
+    decryption_probability: f64,
+    first_render_delay: Duration,
+) -> Result<Vec<Cell>, Box<dyn error::Error>>
+where
+    R: Rng,
+    W: io::Write,
+{
+    let original_text = sanitize_input(input);
+    let mut encrypted_text = encrypt_text(original_text.clone(), rng);
+
+    let is_running = Arc::new(AtomicBool::new(true));
+    let event_handle = spawn_event_handler(&is_running);
+    render_slowly(writer, &encrypted_text, &is_running, first_render_delay)?;
+
+    decryption(
+        writer,
+        original_text.collect(),
+        &mut encrypted_text,
+        &is_running,
+        rng,
+        decryption_probability,
+    )?;
+
+    is_running.store(false, Ordering::Release);
+    event_handle
+        .join()
+        .map_err(|_err| "Couldn't join the event listening thread")?;
+    Ok(encrypted_text)
 }
 
 fn main() -> Result<(), Box<dyn error::Error>> {
@@ -151,71 +167,34 @@ fn main() -> Result<(), Box<dyn error::Error>> {
         return Ok(());
     }
 
-    // TODO: Make sure the memory orderings are correct
-    let is_running = Arc::new(AtomicBool::new(true));
-
-    let event_handle = {
-        let cis_running = Arc::clone(&is_running);
-        thread::spawn(move || {
-            while cis_running.load(Ordering::Acquire)
-                && is_quitting_char_read(INPUT_TIMEOUT).is_ok_and(|should_quit| !should_quit)
-            {
-            }
-            cis_running.store(false, Ordering::Release);
-        })
-    };
-
     terminal::enable_raw_mode()?;
     let mut writer = io::stdout();
 
-    let mut buf = String::new();
-    // FIX: Tries to read until newline. We don't want that.
-    let _bytes_read = io::stdin().lock().read_to_string(&mut buf)?;
-
+    let buf = read_input()?;
     let mut rng = rand::rng();
-
-    let original_text = buf.chars().filter(|ch| *ch != '\r').map(|ch| Cell {
-        content: ch,
-        encrypted: false,
-    });
-
-    let encrypted_text = original_text
-        .clone()
-        .map(|mut cell| {
-            cell.encrypt(&mut rng);
-            cell
-        })
-        .collect::<Vec<_>>();
-
-    render_slowly(&mut writer, &encrypted_text, &is_running)?;
-
-    // TODO: Take in a keypress here in order to proceed with decryption
-    decryption(
+    drop(run(
         &mut writer,
-        original_text.collect(),
-        encrypted_text,
-        &is_running,
+        &buf,
         &mut rng,
-    )?;
-
-    is_running.store(false, Ordering::Release);
-    event_handle
-        .join()
-        .map_err(|_err| "Couldn't join the event listening thread")?;
+        DECRYPTION_PROBABILITY,
+        FIRST_RENDER_DELAY,
+    )?);
 
     terminal::disable_raw_mode()?;
     Ok(())
 }
 
 /// The decryption process.
-fn decryption<W>(
+fn decryption<R, W>(
     writer: &mut W,
     mut original_text: Vec<Cell>,
-    mut encrypted_text: Vec<Cell>,
+    encrypted_text: &mut Vec<Cell>,
     is_running: &Arc<AtomicBool>,
-    rng: &mut ThreadRng,
+    rng: &mut R,
+    decryption_probability: f64,
 ) -> io::Result<()>
 where
+    R: Rng,
     W: io::Write,
 {
     let newline_count = original_text.iter().filter(|x| x.content == '\n').count();
@@ -223,14 +202,16 @@ where
     let mut iterations_to_skip_decryption = DECRYPTION_SKIPPING_ITERATIONS;
 
     while is_running.load(Ordering::Acquire) {
-        for cell in &mut encrypted_text {
+        thread::sleep(RENDER_DELAY);
+
+        for cell in &mut *encrypted_text {
             cell.update(rng);
         }
         crossterm::execute!(
             writer,
             MoveToPreviousLine(newline_count.try_into().unwrap_or(u16::MAX))
         )?;
-        for cell in &encrypted_text {
+        for cell in &mut *encrypted_text {
             cell.print(writer)?;
         }
 
@@ -247,7 +228,7 @@ where
             iterations_to_skip_decryption = new_val;
             continue;
         }
-        if rng.random_bool(DECRYPTION_PROBABILITY)
+        if rng.random_bool(decryption_probability)
             && let Some(encrypted) = encrypted_text.get_mut(idx)
             && let Some(original) = original_text.get_mut(idx)
         {
@@ -258,7 +239,12 @@ where
 }
 
 /// The first encrypted render.
-fn render_slowly<W>(writer: &mut W, text: &[Cell], is_running: &Arc<AtomicBool>) -> io::Result<()>
+fn render_slowly<W>(
+    writer: &mut W,
+    text: &[Cell],
+    is_running: &Arc<AtomicBool>,
+    delay: Duration,
+) -> io::Result<()>
 where
     W: io::Write,
 {
@@ -267,7 +253,7 @@ where
             break;
         }
         cell.print(writer)?;
-        thread::sleep(FIRST_RENDER_DELAY);
+        thread::sleep(delay);
     }
     Ok(())
 }
@@ -294,4 +280,80 @@ fn is_quitting_char_read(dur: Duration) -> io::Result<bool> {
             },
         )
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{DECRYPTION_PROBABILITY, cell::Cell, run};
+    use core::time::Duration;
+    use rand::{Rng, SeedableRng as _, rngs::ChaCha8Rng};
+    use rstest::{fixture, rstest};
+    use std::io::{self, Write};
+
+    #[fixture]
+    const fn writer() -> impl Write {
+        io::empty()
+    }
+
+    #[fixture]
+    fn rng(#[default(2)] seed: u64) -> impl Rng {
+        ChaCha8Rng::seed_from_u64(seed)
+    }
+
+    #[rstest]
+    fn correct_result<W, R>(mut writer: W, mut rng: R)
+    where
+        W: Write,
+        R: Rng,
+    {
+        const INPUT: &str = "w
+    asd ei";
+        const EXPECTED: [Cell; 12] = [
+            Cell::new('w'),
+            Cell::new('\n'),
+            Cell::new(' '),
+            Cell::new(' '),
+            Cell::new(' '),
+            Cell::new(' '),
+            Cell::new('a'),
+            Cell::new('s'),
+            Cell::new('d'),
+            Cell::new(' '),
+            Cell::new('e'),
+            Cell::new('i'),
+        ];
+
+        let dec = run(
+            &mut writer,
+            INPUT,
+            &mut rng,
+            DECRYPTION_PROBABILITY,
+            Duration::ZERO,
+        )
+        .unwrap();
+
+        assert_eq!(dec, EXPECTED);
+    }
+
+    #[rstest]
+    #[case::empty("")]
+    #[case::blanks("       ")]
+    #[case::newlines("\n\n\n\n\n\n")]
+    #[case::emojis("\u{1f980}")]
+    fn different_inputs<W, R>(mut writer: W, mut rng: R, #[case] input: &str)
+    where
+        W: Write,
+        R: Rng,
+    {
+        drop(
+            run(
+                &mut writer,
+                input,
+                &mut rng,
+                DECRYPTION_PROBABILITY,
+                Duration::ZERO,
+            )
+            .unwrap(),
+        );
+    }
 }

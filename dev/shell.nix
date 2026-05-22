@@ -16,7 +16,7 @@
 
           # Dependencies 📦
           cargo-edit
-          # cargo-udeps
+          cargo-udeps
           cargo-machete
 
           # File watcher 👀
@@ -30,7 +30,7 @@
 
           # Next gen testing 🧪
           cargo-nextest
-          # cargo-flamegraph
+          cargo-flamegraph
           cargo-mutants
           cargo-tarpaulin
         ];

@@ -7,14 +7,14 @@ license = "Unlicense"
 
 [dependencies]
 crossterm = "=0.29.0"
-rand = "=0.10.1"
+rand = { version = "=0.10.1", features = ["chacha"] }
+
+[dev-dependencies]
+rstest = "=0.26.1"
 
 [profile.release]
 lto = true
 codegen-units = 1
-strip = true
-panic = "abort"
-
 
 [lints.clippy.cargo]
 level = "warn"
@@ -41,6 +41,7 @@ exhaustive_enums = "allow"
 exhaustive_structs = "allow"
 separated_literal_suffix = "allow"
 multiple_crate_versions = "allow"
+pub_with_shorthand = "allow"
 
 [lints.rust]
 absolute_paths_not_starting_with_crate = "warn"
