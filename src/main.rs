@@ -18,7 +18,7 @@ use core::{
     time::Duration,
 };
 use crossterm::{
-    cursor::MoveToPreviousLine,
+    cursor::{Hide, MoveToPreviousLine, Show},
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     terminal,
 };
@@ -167,8 +167,9 @@ fn main() -> Result<(), Box<dyn error::Error>> {
         return Ok(());
     }
 
+    let mut writer = io::stdout().lock();
     terminal::enable_raw_mode()?;
-    let mut writer = io::stdout();
+    crossterm::execute!(writer, Hide)?;
 
     let buf = read_input()?;
     let mut rng = rand::rng();
@@ -180,6 +181,7 @@ fn main() -> Result<(), Box<dyn error::Error>> {
         FIRST_RENDER_DELAY,
     )?);
 
+    crossterm::execute!(writer, Show)?;
     terminal::disable_raw_mode()?;
     Ok(())
 }
