@@ -1,14 +1,13 @@
 [package]
 name = "sneaky-secrets"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 publish = false
 license = "Unlicense"
 
 [dependencies]
-clap = { version = "4.6.1", features = ["derive"] }
-crossterm = "0.29.0"
-rand = "0.10.1"
+crossterm = "=0.29.0"
+rand = "=0.10.1"
 
 [profile.release]
 lto = true
@@ -77,6 +76,3 @@ variant_size_differences = "warn"
 [lints.rust.let_underscore]
 level = "warn"
 priority = -1
-
-[dev-dependencies]
-insta = "1.47.2"
