@@ -7,33 +7,54 @@
 
         inputsFrom = builtins.attrValues config.packages;
 
-        packages = with pkgs; [
-          # Nix lsp ❄️
-          nil
+        packages =
+          (with pkgs; [
+            # Nix lsp ❄️
+            nil
 
-          # Debugging 🦀
-          lldb
+            # Debugging 🦀
+            lldb
 
-          # Dependencies 📦
-          cargo-edit
-          cargo-udeps
-          cargo-machete
+            asciinema
+            asciinema-agg
 
-          # File watcher 👀
-          bacon
+            # Dependencies 📦
+            cargo-edit
+            cargo-udeps
+            cargo-machete
 
-          cargo-deny
+            # File watcher 👀
+            bacon
 
-          # Misc ❔
-          cargo-msrv
-          cargo-sort
+            cargo-deny
 
-          # Next gen testing 🧪
-          cargo-nextest
-          cargo-flamegraph
-          cargo-mutants
-          cargo-tarpaulin
-        ];
+            # Misc ❔
+            cargo-msrv
+            cargo-sort
+
+            # Next gen testing 🧪
+            cargo-nextest
+            cargo-flamegraph
+            cargo-mutants
+            cargo-tarpaulin
+          ])
+          ++ [
+            (pkgs.writeShellApplication {
+              name = "record-demo";
+              runtimeInputs = [
+                config.packages.default
+              ]
+              ++ (with pkgs; [
+                asciinema
+                asciinema-agg
+                lsd
+              ]);
+              text = ''
+                asciinema rec --overwrite demo.cast --command "lsd --icon always | sneaky-secrets" --headless --return
+                agg demo.cast demo.gif
+              '';
+            })
+          ];
       };
     };
 }
