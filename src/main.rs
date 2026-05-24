@@ -133,6 +133,7 @@ fn run<R, W>(
     rng: &mut R,
     decryption_probability: f64,
     first_render_delay: Duration,
+    interactive: bool,
 ) -> Result<Vec<Cell>, Box<dyn error::Error>>
 where
     R: Rng,
@@ -142,7 +143,7 @@ where
     let mut encrypted_text = encrypt_text(original_text.clone(), rng);
 
     let is_running = Arc::new(AtomicBool::new(true));
-    let event_handle = spawn_event_handler(&is_running);
+    let event_handle = interactive.then(|| spawn_event_handler(&is_running));
     render_slowly(writer, &encrypted_text, &is_running, first_render_delay)?;
 
     decryption(
@@ -155,9 +156,11 @@ where
     )?;
 
     is_running.store(false, Ordering::Release);
-    event_handle
-        .join()
-        .map_err(|_err| "Couldn't join the event listening thread")?;
+    if let Some(handle) = event_handle {
+        handle
+            .join()
+            .map_err(|_err| "Couldn't join the event listening thread")?;
+    }
     Ok(encrypted_text)
 }
 
@@ -173,12 +176,14 @@ fn main() -> Result<(), Box<dyn error::Error>> {
 
     let buf = read_input()?;
     let mut rng = rand::rng();
+    let interactive = writer.is_terminal();
     drop(run(
         &mut writer,
         &buf,
         &mut rng,
         DECRYPTION_PROBABILITY,
         FIRST_RENDER_DELAY,
+        interactive,
     )?);
 
     crossterm::execute!(writer, Show)?;
