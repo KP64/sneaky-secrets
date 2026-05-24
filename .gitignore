@@ -2,6 +2,8 @@
 .direnv
 result
 
+*.cast
+
 # Rust
 mutants.out*
 /target
