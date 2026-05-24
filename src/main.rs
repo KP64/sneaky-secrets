@@ -22,7 +22,7 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     terminal,
 };
-use rand::{Rng, RngExt as _, seq::IteratorRandom as _};
+use rand::{Rng, seq::IteratorRandom as _};
 use std::{
     io::{self, IsTerminal as _, Read as _},
     sync::Arc,
@@ -30,10 +30,7 @@ use std::{
 };
 
 /// The first n decryption iterations to not actually decrypt anything.
-const DECRYPTION_SKIPPING_ITERATIONS: usize = 100;
-
-/// The probability with which the chosen Cell is decrypted.
-const DECRYPTION_PROBABILITY: f64 = 0.5;
+const DECRYPTION_SKIPPING_ITERATIONS: usize = 50;
 
 /// The delay between printing each character in the on the fist encryption render.
 const FIRST_RENDER_DELAY: Duration = Duration::from_millis(5);
@@ -131,8 +128,8 @@ fn run<R, W>(
     writer: &mut W,
     input: &str,
     rng: &mut R,
-    decryption_probability: f64,
     first_render_delay: Duration,
+    render_delay: Duration,
     interactive: bool,
 ) -> Result<Vec<Cell>, Box<dyn error::Error>>
 where
@@ -151,8 +148,8 @@ where
         original_text.collect(),
         &mut encrypted_text,
         &is_running,
+        render_delay,
         rng,
-        decryption_probability,
     )?;
 
     is_running.store(false, Ordering::Release);
@@ -181,8 +178,8 @@ fn main() -> Result<(), Box<dyn error::Error>> {
         &mut writer,
         &buf,
         &mut rng,
-        DECRYPTION_PROBABILITY,
         FIRST_RENDER_DELAY,
+        RENDER_DELAY,
         interactive,
     )?);
 
@@ -197,8 +194,8 @@ fn decryption<R, W>(
     mut original_text: Vec<Cell>,
     encrypted_text: &mut Vec<Cell>,
     is_running: &Arc<AtomicBool>,
+    render_delay: Duration,
     rng: &mut R,
-    decryption_probability: f64,
 ) -> io::Result<()>
 where
     R: Rng,
@@ -209,7 +206,7 @@ where
     let mut iterations_to_skip_decryption = DECRYPTION_SKIPPING_ITERATIONS;
 
     while is_running.load(Ordering::Acquire) {
-        thread::sleep(RENDER_DELAY);
+        thread::sleep(render_delay);
 
         for cell in &mut *encrypted_text {
             cell.update(rng);
@@ -235,8 +232,7 @@ where
             iterations_to_skip_decryption = new_val;
             continue;
         }
-        if rng.random_bool(decryption_probability)
-            && let Some(encrypted) = encrypted_text.get_mut(idx)
+        if let Some(encrypted) = encrypted_text.get_mut(idx)
             && let Some(original) = original_text.get_mut(idx)
         {
             mem::swap(encrypted, original);
@@ -291,7 +287,7 @@ fn is_quitting_char_read(dur: Duration) -> io::Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{DECRYPTION_PROBABILITY, cell::Cell, run};
+    use crate::{cell::Cell, run};
     use core::time::Duration;
     use rand::{Rng, SeedableRng as _, rngs::ChaCha8Rng};
     use rstest::{fixture, rstest};
@@ -334,8 +330,9 @@ mod tests {
             &mut writer,
             INPUT,
             &mut rng,
-            DECRYPTION_PROBABILITY,
             Duration::ZERO,
+            Duration::ZERO,
+            false,
         )
         .unwrap();
 
@@ -357,8 +354,9 @@ mod tests {
                 &mut writer,
                 input,
                 &mut rng,
-                DECRYPTION_PROBABILITY,
                 Duration::ZERO,
+                Duration::ZERO,
+                false,
             )
             .unwrap(),
         );
