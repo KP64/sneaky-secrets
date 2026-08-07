@@ -10,7 +10,7 @@ crossterm = { version = "=0.29.0", default-features = false, features = [
   "events",
   "windows",
 ] }
-rand = { version = "=0.10.1", features = ["chacha"] }
+rand = { version = "=0.10.2", features = ["chacha"] }
 
 [dev-dependencies]
 rstest = "=0.26.1"
@@ -43,7 +43,6 @@ implicit_return = "allow"
 exhaustive_enums = "allow"
 exhaustive_structs = "allow"
 separated_literal_suffix = "allow"
-multiple_crate_versions = "allow"
 pub_with_shorthand = "allow"
 
 [lints.rust]
